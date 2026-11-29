@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>参考：秦皇岛 3D 底图（像高德那样）</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root{
+    --ink:#16232b; --ink-soft:#5a6f7a; --paper:#f4f7f8; --line:#dbe4e7;
+    --garbage:#d97a45; --bike:#2f8f93; --ad:#7c6aa6; --hi:#b8473a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:'PingFang SC','Microsoft YaHei',system-ui,sans-serif;color:var(--ink)}
+  #map{position:absolute;inset:0}
+  .panel{position:absolute;z-index:5;background:rgba(255,255,255,.94);border:1px solid var(--line);
+         border-radius:6px;box-shadow:0 6px 22px rgba(22,35,43,.08)}
+  .title{top:16px;left:16px;padding:12px 16px;max-width:340px}
+  .eyebrow{font-family:ui-monospace,Consolas,monospace;font-size:10px;letter-spacing:.12em;color:var(--ink-soft)}
+  .title h1{margin:4px 0 2px;font-size:19px;font-weight:650;letter-spacing:.02em}
+  .title p{margin:0;font-size:12px;color:var(--ink-soft)}
+  .tools{top:16px;right:16px;display:flex;gap:0;overflow:hidden}
+  .tools button{border:0;background:transparent;padding:9px 13px;font-size:12px;color:var(--ink-soft);cursor:pointer}
+  .tools button + button{border-left:1px solid var(--line)}
+  .tools button.on{background:var(--ink);color:#fff}
+  .legend{left:16px;bottom:16px;padding:8px 12px;display:flex;gap:14px;font-size:11px;color:var(--ink-soft)}
+  .legend i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px}
+  .card{right:16px;bottom:16px;width:300px;padding:14px 16px;display:none}
+  .card.show{display:block}
+  .card h2{margin:2px 0 8px;font-size:17px;font-weight:650}
+  .card .k{display:flex;gap:16px;margin:6px 0 8px}
+  .card .k b{font-family:ui-monospace,Consolas,monospace;font-size:19px;font-weight:600}
+  .card .k span{display:block;font-size:10px;color:var(--ink-soft);letter-spacing:.04em}
+  .card p{margin:6px 0 0;font-size:12px;line-height:1.6;color:var(--ink-soft)}
+  .card button{position:absolute;top:8px;right:10px;border:0;background:none;color:#8ba0aa;cursor:pointer}
+  .attr{position:absolute;right:10px;bottom:6px;font-size:10px;color:#8ba0aa;z-index:4}
+  .map-note{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;font-size:11px;color:#8ba0aa;z-index:4}
+  .badge{display:inline-block;padding:1px 6px;border-radius:3px;font-size:10px;font-family:ui-monospace,monospace}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="panel title">
+  <div class="eyebrow">QINHUANGDAO / 3D BASEMAP</div>
+  <h1>秦皇岛 · 城市共治地图</h1>
+  <p>真实矢量底图 + 建筑白模 + 热点叠加，倾斜 58° 的“高德式”三维视角。</p>
+</div>
+
+<div class="panel tools">
+  <button id="btn3d" class="on">3D 视图</button>
+  <button id="btn2d">正射</button>
+  <button id="btnReset">复位</button>
+</div>
+
+<div class="panel legend">
+  <span><i style="background:var(--garbage)"></i>垃圾</span>
+  <span><i style="background:var(--bike)"></i>单车</span>
+  <span><i style="background:var(--ad)"></i>广告</span>
+  <span><i style="background:var(--hi)"></i>热点圈</span>
+</div>
+
+<div class="panel card" id="card">
+  <button id="cardClose" aria-label="关闭">✕</button>
+  <div class="eyebrow" id="cEyebrow">HOTSPOT</div>
+  <h2 id="cTitle">—</h2>
+  <div class="k">
+    <div><b id="cCount">0</b><span>线索</span></div>
+    <div><b id="cScore">0</b><span>加权分</span></div>
+    <div><b id="cRadius">0</b><span>半径 / m</span></div>
+  </div>
+  <p id="cAction"></p>
+</div>
+
+<div class="map-note">拖拽旋转 · 右键倾斜 · 滚轮缩放</div>
+<div class="attr">底图 © OpenStreetMap contributors · OpenFreeMap · MapLibre</div>
+
+<script>
+const CAT_COLOR = { garbage:'#d97a45', bike:'#2f8f93', ad:'#7c6aa6' };
+const HI_COLOR = '#b8473a';
+const CENTER = [119.596, 39.934];
+const PITCH = 58;
+const BEARING = -20;
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://tiles.openfreemap.org/styles/liberty',
+  center: CENTER,
+  zoom: 15.7,
+  pitch: PITCH,
+  bearing: BEARING,
+  antialias: true,
+  attributionControl: false
+});
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric', maxWidth: 90 }), 'bottom-right');
+map.dragRotate.enable();
+map.touchZoomRotate.enableRotation();
+
+/* ---- 数据：直接吃项目现有公开接口 ---- */
+async function loadData(){
+  const [points, hotspots] = await Promise.all([
+    fetch('/api/public/map-points').then(r => r.json()).catch(() => []),
+    fetch('/api/public/hotspots').then(r => r.json()).catch(() => ({ hotspots: [] }))
+  ]);
+  return { points, hotspots: (hotspots && hotspots.hotspots) || [] };
+}
+
+function circlePolygon(lng, lat, radiusM, steps = 64){
+  const coords = [];
+  const dLat = radiusM / 111320;
+  const dLng = radiusM / (111320 * Math.cos(lat * Math.PI / 180));
+  for (let i = 0; i < steps; i++){
+    const a = (i / steps) * Math.PI * 2;
+    coords.push([lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)]);
+  }
+  coords.push(coords[0]);
+  return { type:'Feature', geometry:{ type:'Polygon', coordinates:[coords] } };
+}
+
+function pointsGeo(points){
+  return { type:'FeatureCollection', features: points.map(p => ({
+    type:'Feature',
+    geometry:{ type:'Point', coordinates:[Number(p.longitude), Number(p.latitude)] },
+    properties:{ category: p.category, address: p.address_text || '' }
+  }))};
+}
+
+function hotspotsGeo(hotspots){
+  const features = hotspots.map(h => ({
+    ...circlePolygon(Number(h.longitude), Number(h.latitude), Math.max(60, Number(h.radius_m) || 80)),
+    properties:{
+      id: h.id,
+      count: h.report_count,
+      score: Number(h.weighted_score).toFixed(2),
+      radius: Math.round(Number(h.radius_m) || 0),
+      category: h.category,
+      color: CAT_COLOR[h.category] || '#7c6aa6',
+      label: (h.level === 'high' ? '高' : h.level === 'medium' ? '中' : '低') + ' · ' + h.report_count + ' 条',
+      action: h.recommendation && h.recommendation.action || '',
+      address: (h.summary && h.summary.representative_address) || ''
+    }
+  }));
+  return { type:'FeatureCollection', features };
+}
+
+function addHotspots(geo){
+  map.addSource('hotspots', { type:'geojson', data: geo });
+  map.addLayer({ id:'hotspot-fill', type:'fill', source:'hotspots',
+    paint:{ 'fill-color':['get','color'], 'fill-opacity':0.10 } });
+  map.addLayer({ id:'hotspot-line', type:'line', source:'hotspots',
+    paint:{ 'line-color':['get','color'], 'line-width':1.6, 'line-dasharray':[3,2], 'line-opacity':0.85 } });
+  map.addLayer({ id:'hotspot-label', type:'symbol', source:'hotspots',
+    layout:{
+      'text-field':['get','label'],
+      'text-font':['Noto Sans Regular'],
+      'text-size':11,
+      'text-offset':[0,-1.4],
+      'text-anchor':'bottom',
+      'text-allow-overlap':true
+    },
+    paint:{ 'text-color':'#16232b', 'text-halo-color':'#ffffff', 'text-halo-width':1.2 }
+  });
+}
+
+function addPoints(geo){
+  map.addSource('points', { type:'geojson', data: geo });
+  map.addLayer({ id:'points-dot', type:'circle', source:'points',
+    paint:{
+      'circle-radius':['interpolate',['linear'],['zoom'],13,2.6,17,5],
+      'circle-color':['match',['get','category'],'garbage',CAT_COLOR.garbage,'bike',CAT_COLOR.bike,'ad',CAT_COLOR.ad,'#7c6aa6'],
+      'circle-stroke-color':'#ffffff',
+      'circle-stroke-width':1.2,
+      'circle-opacity':0.95
+    }});
+}
+
+/* 建筑白模：关掉底图自带的灰黑挤出层，重建一层“高德式”浅灰白模（略拔高、顶面更亮） */
+function addBuildings(){
+  try{
+    if (!map.getSource('openmaptiles')) return;
+    map.getStyle().layers.forEach(l => {
+      if (l.type === 'fill-extrusion') map.setLayoutProperty(l.id, 'visibility', 'none');
+      if (l.id === 'building' || l.id === 'building-outline') map.setLayoutProperty(l.id, 'visibility', 'none');
+    });
+    map.addLayer({
+      id:'building-3d-boost',
+      type:'fill-extrusion',
+      source:'openmaptiles',
+      'source-layer':'building',
+      minzoom:13.5,
+      paint:{
+        'fill-extrusion-color':['interpolate',['linear'],['coalesce',['get','render_height'],8],
+          5,'#f1f4f6', 18,'#e6ecef', 45,'#d9e2e6', 90,'#c9d4da'],
+        'fill-extrusion-height':['*', ['coalesce',['get','render_height'],8], 1.55],
+        'fill-extrusion-base':['coalesce',['get','render_min_height'],0],
+        'fill-extrusion-opacity':1
+      }
+    });
+  }catch(err){ console.warn('building boost skipped', err); }
+}
+
+/* 只留中文：把底图的双语标注改成中文单语，去掉“英文+中文”两行的杂乱感 */
+function chineseOnly(){
+  const zh = ['coalesce', ['get','name:nonlatin'], ['get','name']];
+  map.getStyle().layers.forEach(l => {
+    if (l.type !== 'symbol' || l.id === 'hotspot-label' || !l.layout) return;
+    const tf = l.layout['text-field'];
+    if (!tf) return;
+    if (JSON.stringify(tf).includes('nonlatin')) {
+      map.setLayoutProperty(l.id, 'text-field', zh);
+    }
+  });
+  if (map.getLayer('label_other')) map.setLayoutProperty('label_other', 'visibility', 'none');
+}
+
+function showCard(props){  document.getElementById('cEyebrow').textContent = 'HOTSPOT / ' + (props.address || '秦皇岛');
+  document.getElementById('cTitle').textContent = props.address || '热点';
+  document.getElementById('cCount').textContent = props.count;
+  document.getElementById('cScore').textContent = props.score;
+  document.getElementById('cRadius').textContent = Math.round(Number(props.radius) || 0) || '—';
+  document.getElementById('cAction').textContent = props.action || '按热区条数与加权得分排序，建议优先现场核查。';
+  document.getElementById('card').classList.add('show');
+}
+
+map.on('load', async () => {
+  addBuildings();
+  chineseOnly();
+  const { points, hotspots } = await loadData();
+  addPoints(pointsGeo(points));
+  addHotspots(hotspotsGeo(hotspots));
+
+  map.on('click', 'hotspot-fill', (e) => {
+    const p = e.features && e.features[0] && e.features[0].properties;
+    if (!p) return;
+    showCard({ ...p, radius: p.radius });
+    map.easeTo({ center: e.lngLat, zoom: Math.max(map.getZoom(), 16), duration: 700 });
+  });
+  map.on('mouseenter', 'hotspot-fill', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'hotspot-fill', () => { map.getCanvas().style.cursor = ''; });
+
+  // 初次进入缓慢俯冲，模拟高德 3D 开场
+  map.jumpTo({ pitch: 20, bearing: 0 });
+  map.easeTo({ pitch: PITCH, bearing: BEARING, duration: 1400 });
+});
+
+/* 控件 */
+document.getElementById('btn2d').onclick = () => {
+  map.easeTo({ pitch: 0, bearing: 0, duration: 700 });
+  document.getElementById('btn2d').classList.add('on');
+  document.getElementById('btn3d').classList.remove('on');
+};
+document.getElementById('btn3d').onclick = () => {
+  map.easeTo({ pitch: PITCH, bearing: BEARING, duration: 700 });
+  document.getElementById('btn3d').classList.add('on');
+  document.getElementById('btn2d').classList.remove('on');
+};
+document.getElementById('btnReset').onclick = () => map.flyTo({ center: CENTER, zoom: 15.7, pitch: PITCH, bearing: BEARING, duration: 900 });
+document.getElementById('cardClose').onclick = () => document.getElementById('card').classList.remove('show');
+
+window.__refMap = map;
+</script>
+</body>
+</html>

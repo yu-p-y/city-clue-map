@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#173f39" />
+    <meta
+      name="description"
+      content="共建共享美好城市，城市公共环境线索上报与热区分析平台。"
+    />
+    <title>共建共享美好城市 · 城市共治线索地图</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/vendor/leaflet.css" />
+    <link rel="stylesheet" href="/static/vendor/MarkerCluster.css" />
+    <link rel="stylesheet" href="/static/vendor/MarkerCluster.Default.css" />
+    <link rel="stylesheet" href="/static/vendor/maplibre-gl.css" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/premium.css" />
+    <link rel="stylesheet" href="/static/city-model.css" />
+  </head>
+  <body>
+    <div id="app" aria-live="polite"></div>
+    <div id="modal-root"></div>
+    <div id="toast-region" class="toast-region" aria-live="assertive"></div>
+    <noscript>本页面需要启用 JavaScript 才能提交线索和查看地图。</noscript>
+    <script src="/static/vendor/leaflet.js"></script>
+    <script src="/static/vendor/leaflet.markercluster.js"></script>
+    <script src="/static/vendor/leaflet-heat.js"></script>
+    <script src="/static/vendor/echarts.min.js"></script>
+    <script src="/static/vendor/lucide.min.js"></script>
+    <script src="/static/vendor/gsap.min.js"></script>
+    <script src="/static/vendor/maplibre-gl.js"></script>
+    <script src="/static/reference-map-engine.js"></script>
+    <script src="/static/app.js"></script>
+  </body>
+</html>
